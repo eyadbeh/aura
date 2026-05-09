@@ -1,0 +1,98 @@
+<?php
+
+namespace App\Http\Requests\Admin;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class UpdateSettingsRequest extends FormRequest
+{
+    /**
+     * Determine if the user is authorized to make this request.
+     */
+    public function authorize(): bool
+    {
+        return true; // Authorization handled by middleware
+    }
+
+    /**
+     * Get the validation rules that apply to the request.
+     *
+     * @return array<string, \Illuminate\Contracts\Validation\ValidationRule|array<mixed>|string>
+     */
+    public function rules(): array
+    {
+        return [
+            'contact_phone' => [
+                'nullable',
+                'string',
+                'regex:/^01[0-9]{9}$/'
+            ],
+            'contact_email' => [
+                'nullable',
+                'email',
+                'max:255'
+            ],
+            'facebook_url' => [
+                'nullable',
+                'url',
+                'max:500'
+            ],
+            'instagram_url' => [
+                'nullable',
+                'url',
+                'max:500'
+            ],
+            'twitter_url' => [
+                'nullable',
+                'url',
+                'max:500'
+            ],
+            'shipping_fee' => [
+                'nullable',
+                'numeric',
+                'min:0',
+                'max:9999.99'
+            ],
+            'free_shipping_threshold' => [
+                'nullable',
+                'numeric',
+                'min:0',
+                'max:999999.99'
+            ],
+            'cod_enabled' => [
+                'boolean'
+            ],
+            'online_payment_enabled' => [
+                'boolean'
+            ],
+        ];
+    }
+
+    /**
+     * Get custom error messages for validator errors.
+     *
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'contact_phone.regex' => 'Contact phone must be a valid Egyptian phone number (11 digits starting with 01).',
+            'contact_email.email' => 'Contact email must be a valid email address.',
+            'contact_email.max' => 'Contact email must not exceed 255 characters.',
+            'facebook_url.url' => 'Facebook URL must be a valid URL.',
+            'facebook_url.max' => 'Facebook URL must not exceed 500 characters.',
+            'instagram_url.url' => 'Instagram URL must be a valid URL.',
+            'instagram_url.max' => 'Instagram URL must not exceed 500 characters.',
+            'twitter_url.url' => 'Twitter URL must be a valid URL.',
+            'twitter_url.max' => 'Twitter URL must not exceed 500 characters.',
+            'shipping_fee.numeric' => 'Shipping fee must be a valid number.',
+            'shipping_fee.min' => 'Shipping fee must be at least 0.',
+            'shipping_fee.max' => 'Shipping fee must not exceed 9999.99.',
+            'free_shipping_threshold.numeric' => 'Free shipping threshold must be a valid number.',
+            'free_shipping_threshold.min' => 'Free shipping threshold must be at least 0.',
+            'free_shipping_threshold.max' => 'Free shipping threshold must not exceed 999999.99.',
+            'cod_enabled.boolean' => 'COD enabled must be true or false.',
+            'online_payment_enabled.boolean' => 'Online payment enabled must be true or false.',
+        ];
+    }
+}
