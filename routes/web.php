@@ -22,20 +22,25 @@ Route::get('/products/{slug}', [ProductController::class, 'show'])->name('produc
 
 // Cart
 Route::get('/cart', [CartController::class, 'index'])->name('cart.index');
-Route::post('/cart/add', [CartController::class, 'add'])->name('cart.add');
-Route::patch('/cart/{variantId}', [CartController::class, 'update'])->name('cart.update');
-Route::delete('/cart/{variantId}', [CartController::class, 'remove'])->name('cart.remove');
-Route::post('/cart/clear', [CartController::class, 'clear'])->name('cart.clear');
+Route::middleware('throttle:100,1')->group(function () {
+    Route::post('/cart/add', [CartController::class, 'add'])->name('cart.add');
+    Route::patch('/cart/{variantId}', [CartController::class, 'update'])->name('cart.update');
+    Route::delete('/cart/{variantId}', [CartController::class, 'remove'])->name('cart.remove');
+    Route::post('/cart/clear', [CartController::class, 'clear'])->name('cart.clear');
+});
 
 // Checkout
 Route::get('/checkout', [CheckoutController::class, 'show'])->name('checkout.show');
-Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
+Route::post('/checkout', [CheckoutController::class, 'store'])->middleware('throttle:10,60')->name('checkout.store');
 Route::get('/checkout/success/{order}', [CheckoutController::class, 'success'])->name('checkout.success');
 Route::get('/checkout/failure', [CheckoutController::class, 'failure'])->name('checkout.failure');
+Route::match(['GET', 'POST'], '/checkout/paymob/callback', [CheckoutController::class, 'paymobCallback'])
+    ->middleware('throttle:60,1')
+    ->name('checkout.paymob.callback');
 
 // Order Tracking
 Route::get('/track-order', [OrderTrackingController::class, 'show'])->name('orders.track');
-Route::post('/track-order', [OrderTrackingController::class, 'track'])->name('orders.track.submit');
+Route::post('/track-order', [OrderTrackingController::class, 'track'])->middleware('throttle:20,1')->name('orders.track.submit');
 
 /*
 |--------------------------------------------------------------------------
@@ -45,7 +50,7 @@ Route::post('/track-order', [OrderTrackingController::class, 'track'])->name('or
 
 Route::prefix('admin')->name('admin.')->group(function () {
     Route::get('/login', [Admin\AuthController::class, 'showLoginForm'])->name('login');
-    Route::post('/login', [Admin\AuthController::class, 'login'])->name('login.submit');
+    Route::post('/login', [Admin\AuthController::class, 'login'])->middleware('throttle:5,1')->name('login.submit');
     Route::post('/logout', [Admin\AuthController::class, 'logout'])->name('logout');
 });
 

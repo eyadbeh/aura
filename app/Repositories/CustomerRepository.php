@@ -113,7 +113,8 @@ class CustomerRepository
             $query->orderBy('created_at', 'desc');
         }])
             ->withCount('orders')
-            ->orderBy('created_at', 'desc')
+            ->orderByDesc('orders_count')
+            ->orderByDesc('created_at')
             ->limit($limit)
             ->get();
     }

@@ -35,6 +35,7 @@ class Admin extends Authenticatable
     {
         return [
             'created_at' => 'datetime',
+            'password' => 'hashed',
         ];
     }
 

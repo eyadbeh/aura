@@ -29,7 +29,8 @@ class UpdateSettingsRequest extends FormRequest
             ],
             'contact_email' => [
                 'nullable',
-                'email',
+                'email:rfc',
+                'regex:/^[^\s@]+@[^\s@]+\.[^\s@]+$/',
                 'max:255'
             ],
             'facebook_url' => [
@@ -78,6 +79,7 @@ class UpdateSettingsRequest extends FormRequest
         return [
             'contact_phone.regex' => 'Contact phone must be a valid Egyptian phone number (11 digits starting with 01).',
             'contact_email.email' => 'Contact email must be a valid email address.',
+            'contact_email.regex' => 'Contact email must include a valid domain name.',
             'contact_email.max' => 'Contact email must not exceed 255 characters.',
             'facebook_url.url' => 'Facebook URL must be a valid URL.',
             'facebook_url.max' => 'Facebook URL must not exceed 500 characters.',

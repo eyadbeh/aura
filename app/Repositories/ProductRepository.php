@@ -3,6 +3,7 @@
 namespace App\Repositories;
 
 use App\Models\Product;
+use App\Models\OrderItem;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -30,8 +31,10 @@ class ProductRepository
      */
     public function getFeatured(int $limit = 8): Collection
     {
-        return Product::with(['images', 'variants'])
+        return Product::with(['category', 'images', 'variants'])
             ->where('is_featured', true)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->limit($limit)
             ->get();
     }
@@ -44,8 +47,9 @@ class ProductRepository
      */
     public function getNewArrivals(int $limit = 8): Collection
     {
-        return Product::with(['images', 'variants'])
+        return Product::with(['category', 'images', 'variants'])
             ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc')
             ->limit($limit)
             ->get();
     }
@@ -60,7 +64,11 @@ class ProductRepository
      */
     public function getFiltered(array $filters, int $perPage = 12): LengthAwarePaginator
     {
-        $query = Product::with(['images', 'variants']);
+        $query = Product::with(['category', 'images', 'variants']);
+
+        if (!empty($filters['category'])) {
+            $query->where('category_id', $filters['category']);
+        }
 
         // Filter by size - only products with variants having this size and positive stock
         if (!empty($filters['size'])) {
@@ -87,7 +95,10 @@ class ProductRepository
             $query->where('price', '<=', $filters['max_price']);
         }
 
-        return $query->paginate($perPage);
+        return $query
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate($perPage);
     }
 
     /**
@@ -100,7 +111,7 @@ class ProductRepository
      */
     public function getRelated(Product $product, int $limit = 4): Collection
     {
-        return Product::with(['images', 'variants'])
+        return Product::with(['category', 'images', 'variants'])
             ->where('category_id', $product->category_id)
             ->where('id', '!=', $product->id)
             ->limit($limit)
@@ -116,14 +127,20 @@ class ProductRepository
      */
     public function getBestSellers(int $limit = 10): Collection
     {
-        return Product::with(['images', 'variants'])
-            ->withCount([
-                'variants as total_sold' => function (Builder $query) {
-                    $query->join('order_items', 'product_variants.id', '=', 'order_items.variant_id')
-                        ->selectRaw('SUM(order_items.quantity)');
-                }
-            ])
+        $sales = OrderItem::query()
+            ->select('product_id')
+            ->selectRaw('SUM(quantity) as total_sold')
+            ->groupBy('product_id');
+
+        return Product::with(['category', 'images', 'variants'])
+            ->leftJoinSub($sales, 'sales', function ($join) {
+                $join->on('products.id', '=', 'sales.product_id');
+            })
+            ->select('products.*')
+            ->selectRaw('COALESCE(sales.total_sold, 0) as total_sold')
             ->orderBy('total_sold', 'desc')
+            ->orderByDesc('products.created_at')
+            ->orderByDesc('products.id')
             ->limit($limit)
             ->get();
     }

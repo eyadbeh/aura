@@ -81,7 +81,7 @@ test('getFiltered searches by partial customer phone', function () {
 
 test('findWithDetails returns order with relationships', function () {
     $order = Order::factory()
-        ->has(OrderItem::factory()->count(2))
+        ->has(OrderItem::factory()->count(2), 'items')
         ->has(Payment::factory())
         ->create();
 

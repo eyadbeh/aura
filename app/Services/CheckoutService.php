@@ -14,6 +14,8 @@ use Illuminate\Support\Facades\Log;
 
 class CheckoutService
 {
+    private ?PaymentResponseDTO $lastPaymentResponse = null;
+
     public function __construct(
         private CustomerRepository $customerRepo,
         private OrderService $orderService,
@@ -41,6 +43,8 @@ class CheckoutService
      */
     public function processCheckout(CheckoutDTO $data): Order
     {
+        $this->lastPaymentResponse = null;
+
         return DB::transaction(function () use ($data) {
             // Step 1: Get cart items and validate stock
             $cartItems = $this->cartService->getItems();
@@ -86,6 +90,7 @@ class CheckoutService
             } elseif ($data->paymentMethod === 'online') {
                 // Online payment: Process through payment gateway
                 $paymentResponse = $this->paymentService->processOnlinePayment($order);
+                $this->lastPaymentResponse = $paymentResponse;
 
                 if (!$paymentResponse->success) {
                     throw new \Exception($paymentResponse->errorMessage ?? 'Payment processing failed.');
@@ -108,6 +113,14 @@ class CheckoutService
 
             return $order;
         });
+    }
+
+    /**
+     * Get the payment response generated during the most recent online checkout.
+     */
+    public function getLastPaymentResponse(): ?PaymentResponseDTO
+    {
+        return $this->lastPaymentResponse;
     }
 
     /**

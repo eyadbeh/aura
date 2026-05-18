@@ -21,16 +21,13 @@ class StoreVariantRequestTest extends TestCase
             'stock' => 100,
         ], $request->rules());
 
-        // Note: This will fail because product_id validation requires the product to exist
-        // In a real scenario, we'd need to create a product first or mock the database
-        $this->assertTrue($validator->fails());
-        $this->assertArrayHasKey('product_id', $validator->errors()->toArray());
+        $this->assertFalse($validator->fails());
     }
 
     /**
-     * Test that product_id is required.
+     * Test that product_id is supplied by the route-bound product, not the form payload.
      */
-    public function test_product_id_is_required(): void
+    public function test_product_id_is_not_required_in_payload(): void
     {
         $request = new StoreVariantRequest();
         $validator = Validator::make([
@@ -39,8 +36,7 @@ class StoreVariantRequestTest extends TestCase
             'stock' => 100,
         ], $request->rules());
 
-        $this->assertTrue($validator->fails());
-        $this->assertArrayHasKey('product_id', $validator->errors()->toArray());
+        $this->assertFalse($validator->fails());
     }
 
     /**
@@ -76,7 +72,6 @@ class StoreVariantRequestTest extends TestCase
                 'stock' => 100,
             ], $request->rules());
 
-            // Will fail on product_id, but not on size
             $errors = $validator->errors()->toArray();
             $this->assertArrayNotHasKey('size', $errors);
         }
@@ -215,7 +210,6 @@ class StoreVariantRequestTest extends TestCase
             'stock' => 100,
         ], $request->rules());
 
-        // Will fail on product_id, but not on stock
         $errors = $validator->errors()->toArray();
         $this->assertArrayNotHasKey('stock', $errors);
     }

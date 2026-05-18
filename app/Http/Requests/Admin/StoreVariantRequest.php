@@ -22,10 +22,7 @@ class StoreVariantRequest extends FormRequest
      */
     public function rules(): array
     {
-        $productId = $this->route('product') ?? $this->input('product_id');
-
         return [
-            'product_id' => ['required', 'exists:products,id'],
             'size' => [
                 'required',
                 'string',
@@ -44,8 +41,6 @@ class StoreVariantRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'product_id.required' => 'Product ID is required.',
-            'product_id.exists' => 'The selected product does not exist.',
             'size.required' => 'Variant size is required.',
             'size.in' => 'Variant size must be one of: XS, S, M, L, XL, XXL.',
             'color.required' => 'Variant color is required.',

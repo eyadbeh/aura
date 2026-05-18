@@ -5,6 +5,7 @@ namespace App\Services;
 use App\DTOs\PaymentResponseDTO;
 use App\Models\Order;
 use App\Models\Payment;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -16,7 +17,9 @@ class PaymentService
     private string $paymobHmacSecret;
     private string $paymobBaseUrl;
 
-    public function __construct()
+    public function __construct(
+        private ?StockService $stockService = null
+    )
     {
         $this->paymobApiKey = config('services.paymob.api_key', '');
         $this->paymobIntegrationId = config('services.paymob.integration_id', '');
@@ -127,13 +130,21 @@ class PaymentService
     {
         try {
             // Extract callback data
-            $success = $data['success'] ?? false;
-            $orderId = $data['order'] ?? null;
+            $success = filter_var($data['success'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $orderId = $this->resolvePaymobMerchantOrderId($data);
             $transactionId = $data['id'] ?? null;
             $amountCents = $data['amount_cents'] ?? 0;
 
+            if ($this->paymobHmacSecret !== '' && app()->environment('production') && !isset($data['hmac'])) {
+                Log::warning('Missing Paymob HMAC signature', [
+                    'order_id' => $orderId,
+                    'transaction_id' => $transactionId,
+                ]);
+                return;
+            }
+
             // Verify HMAC signature if provided
-            if (isset($data['hmac'])) {
+            if (isset($data['hmac']) && $this->paymobHmacSecret !== '') {
                 $isValid = $this->verifyPaymobHmac($data);
                 if (!$isValid) {
                     Log::warning('Invalid Paymob HMAC signature', [
@@ -144,48 +155,69 @@ class PaymentService
                 }
             }
 
-            // Find order by merchant order ID
-            $order = Order::find($orderId);
-
-            if (!$order) {
-                Log::error('Order not found in Paymob callback', [
-                    'order_id' => $orderId,
+            if (!$orderId) {
+                Log::error('Order ID missing in Paymob callback', [
                     'transaction_id' => $transactionId,
                 ]);
                 return;
             }
 
-            // Find payment record
-            $payment = $order->payment;
+            DB::transaction(function () use ($success, $orderId, $transactionId, $amountCents) {
+                // Find order by merchant order ID
+                $order = Order::with(['payment', 'items'])
+                    ->lockForUpdate()
+                    ->find($orderId);
 
-            if (!$payment) {
-                Log::error('Payment record not found for order', [
-                    'order_id' => $order->id,
-                ]);
-                return;
-            }
+                if (!$order) {
+                    Log::error('Order not found in Paymob callback', [
+                        'order_id' => $orderId,
+                        'transaction_id' => $transactionId,
+                    ]);
+                    return;
+                }
 
-            if ($success) {
-                // Payment successful
-                $order->payment_status = 'paid';
-                $order->save();
+                // Find payment record
+                $payment = $order->payment;
 
-                $payment->status = 'completed';
-                $payment->transaction_id = $transactionId;
-                $payment->save();
+                if (!$payment) {
+                    Log::error('Payment record not found for order', [
+                        'order_id' => $order->id,
+                    ]);
+                    return;
+                }
 
-                Log::info('Payment successful via Paymob', [
-                    'order_id' => $order->id,
-                    'transaction_id' => $transactionId,
-                    'amount_cents' => $amountCents,
-                ]);
-            } else {
-                // Payment failed
-                Log::warning('Payment failed via Paymob', [
-                    'order_id' => $order->id,
-                    'transaction_id' => $transactionId,
-                ]);
-            }
+                if ($success) {
+                    if ($order->payment_status === 'paid' && $payment->status === 'completed') {
+                        return;
+                    }
+
+                    // Payment successful
+                    $order->payment_status = 'paid';
+                    $order->save();
+
+                    $payment->status = 'completed';
+                    $payment->transaction_id = $transactionId;
+                    $payment->save();
+
+                    if ($order->payment_method === 'online') {
+                        foreach ($order->items as $item) {
+                            $this->stockService()->decrementStock($item->variant_id, $item->quantity);
+                        }
+                    }
+
+                    Log::info('Payment successful via Paymob', [
+                        'order_id' => $order->id,
+                        'transaction_id' => $transactionId,
+                        'amount_cents' => $amountCents,
+                    ]);
+                } else {
+                    // Payment failed
+                    Log::warning('Payment failed via Paymob', [
+                        'order_id' => $order->id,
+                        'transaction_id' => $transactionId,
+                    ]);
+                }
+            });
         } catch (\Exception $e) {
             Log::error('Paymob callback handling failed', [
                 'error' => $e->getMessage(),
@@ -465,5 +497,39 @@ class PaymentService
             ]);
             return false;
         }
+    }
+
+    /**
+     * Resolve the local merchant order ID from Paymob callback formats.
+     */
+    private function resolvePaymobMerchantOrderId(array $data): ?int
+    {
+        $candidate = $data['merchant_order_id'] ?? null;
+
+        if ($candidate === null && isset($data['order']) && !is_array($data['order'])) {
+            $candidate = $data['order'];
+        }
+
+        if ($candidate === null && isset($data['order']) && is_array($data['order'])) {
+            $candidate = $data['order']['merchant_order_id'] ?? null;
+        }
+
+        if (is_numeric($candidate)) {
+            return (int) $candidate;
+        }
+
+        if (is_string($candidate) && preg_match('/\d+/', $candidate, $matches)) {
+            return (int) ltrim($matches[0], '0');
+        }
+
+        return null;
+    }
+
+    /**
+     * Lazily resolve StockService so direct unit construction remains supported.
+     */
+    private function stockService(): StockService
+    {
+        return $this->stockService ??= app(StockService::class);
     }
 }

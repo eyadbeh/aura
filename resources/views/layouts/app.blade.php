@@ -35,8 +35,15 @@
             const toast = document.createElement('div');
             const bgColor = type === 'success' ? 'bg-green-600' : type === 'error' ? 'bg-red-600' : 'bg-blue-600';
             const icon = type === 'success' ? '✓' : type === 'error' ? '✕' : 'ℹ';
+            const iconEl = document.createElement('span');
+            const messageEl = document.createElement('span');
+
             toast.className = `toast ${bgColor} text-white px-5 py-3 rounded-lg shadow-xl flex items-center gap-3 min-w-[300px]`;
-            toast.innerHTML = `<span class="text-lg font-bold">${icon}</span><span class="text-sm font-medium">${message}</span>`;
+            iconEl.className = 'text-lg font-bold';
+            iconEl.textContent = icon;
+            messageEl.className = 'text-sm font-medium';
+            messageEl.textContent = String(message ?? '');
+            toast.append(iconEl, messageEl);
             container.appendChild(toast);
             setTimeout(() => {
                 toast.classList.add('toast-exit');

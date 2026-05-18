@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Category;
+use App\Models\Customer;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
@@ -13,6 +14,7 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     $this->repository = new ProductRepository();
+    Customer::factory()->create(['id' => 1]);
 });
 
 test('it finds product by slug with eager loaded relationships', function () {

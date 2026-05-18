@@ -6,6 +6,7 @@ use App\DTOs\CheckoutDTO;
 use App\Http\Requests\CheckoutRequest;
 use App\Services\CartService;
 use App\Services\CheckoutService;
+use App\Services\PaymentService;
 use App\Services\ShippingService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -15,6 +16,7 @@ class CheckoutController extends Controller
     public function __construct(
         private CartService $cartService,
         private CheckoutService $checkoutService,
+        private PaymentService $paymentService,
         private ShippingService $shippingService
     ) {}
 
@@ -62,10 +64,16 @@ class CheckoutController extends Controller
             );
 
             $order = $this->checkoutService->processCheckout($dto);
+            $request->session()->put('last_order_id', $order->id);
 
             if ($dto->paymentMethod === 'online') {
-                // Online payment would redirect to Paymob — skipped for now
-                return redirect()->route('checkout.success', ['order' => $order->id]);
+                $paymentResponse = $this->checkoutService->getLastPaymentResponse();
+
+                if ($paymentResponse?->success && $paymentResponse->redirectUrl !== '') {
+                    return redirect()->away($paymentResponse->redirectUrl);
+                }
+
+                throw new \Exception('Payment gateway did not return a checkout URL. Please try again.');
             }
 
             return redirect()->route('checkout.success', ['order' => $order->id]);
@@ -84,6 +92,10 @@ class CheckoutController extends Controller
         $orderModel = \App\Models\Order::with(['customer', 'items.product', 'items.variant'])
             ->findOrFail($order);
 
+        if ((int) $request->session()->get('last_order_id') !== $orderModel->id) {
+            abort(404);
+        }
+
         $estimatedDelivery = $this->shippingService->estimateDeliveryDate(
             $orderModel->customer->city
         );
@@ -100,5 +112,28 @@ class CheckoutController extends Controller
     public function failure(Request $request)
     {
         return view('checkout.failure');
+    }
+
+    /**
+     * Handle Paymob transaction callback/redirect.
+     */
+    public function paymobCallback(Request $request)
+    {
+        $this->paymentService->handlePaymobCallback($request->all());
+
+        if ($request->isMethod('post') || $request->expectsJson()) {
+            return response()->json(['received' => true]);
+        }
+
+        $orderId = $request->input('merchant_order_id')
+            ?? $request->input('order.merchant_order_id')
+            ?? (is_scalar($request->input('order')) ? $request->input('order') : null);
+
+        if ($orderId) {
+            $request->session()->put('last_order_id', (int) $orderId);
+            return redirect()->route('checkout.success', ['order' => $orderId]);
+        }
+
+        return redirect()->route('checkout.failure');
     }
 }

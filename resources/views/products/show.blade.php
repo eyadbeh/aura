@@ -18,7 +18,7 @@
             @if($product->images->count() > 1)
             <div class="grid grid-cols-4 gap-3">
                 @foreach($product->images as $image)
-                <button @click="currentImage = '{{ $image->image_url }}'" class="aspect-square rounded-lg overflow-hidden border-2 transition-all" :style="currentImage === '{{ $image->image_url }}' ? 'border-color: var(--accent)' : 'border-color: var(--border-color)'">
+                <button @click="currentImage = @js($image->image_url)" class="aspect-square rounded-lg overflow-hidden border-2 transition-all" :style="currentImage === @js($image->image_url) ? 'border-color: var(--accent)' : 'border-color: var(--border-color)'">
                     <img src="{{ $image->image_url }}" alt="{{ $product->name }}" class="w-full h-full object-cover" loading="lazy">
                 </button>
                 @endforeach
@@ -45,7 +45,7 @@
                 <h3 class="text-sm font-semibold mb-3 uppercase tracking-wider" style="color: var(--text-primary);">Size</h3>
                 <div class="flex flex-wrap gap-2">
                     @foreach($product->variants->pluck('size')->unique() as $size)
-                    <button @click="selectSize('{{ $size }}')" class="px-4 py-2 text-sm font-medium rounded-lg border transition-all" :style="selectedSize === '{{ $size }}' ? 'background-color: var(--accent); border-color: var(--accent); color: white;' : 'border-color: var(--border-color); color: var(--text-secondary);'">{{ $size }}</button>
+                    <button @click="selectSize(@js($size))" class="px-4 py-2 text-sm font-medium rounded-lg border transition-all" :style="selectedSize === @js($size) ? 'background-color: var(--accent); border-color: var(--accent); color: white;' : 'border-color: var(--border-color); color: var(--text-secondary);'">{{ $size }}</button>
                     @endforeach
                 </div>
             </div>
@@ -53,7 +53,7 @@
                 <h3 class="text-sm font-semibold mb-3 uppercase tracking-wider" style="color: var(--text-primary);">Color</h3>
                 <div class="flex flex-wrap gap-2">
                     @foreach($product->variants->pluck('color')->unique() as $color)
-                    <button @click="selectColor('{{ $color }}')" class="px-4 py-2 text-sm font-medium rounded-lg border transition-all" :style="selectedColor === '{{ $color }}' ? 'background-color: var(--accent); border-color: var(--accent); color: white;' : 'border-color: var(--border-color); color: var(--text-secondary);'">{{ $color }}</button>
+                    <button @click="selectColor(@js($color))" class="px-4 py-2 text-sm font-medium rounded-lg border transition-all" :style="selectedColor === @js($color) ? 'background-color: var(--accent); border-color: var(--accent); color: white;' : 'border-color: var(--border-color); color: var(--text-secondary);'">{{ $color }}</button>
                     @endforeach
                 </div>
             </div>
@@ -84,7 +84,7 @@
 function productDetail() {
     const variants = @json($product->variants);
     return {
-        currentImage: '{{ $product->images->first()?->image_url ?? "/images/placeholder.jpg" }}',
+        currentImage: @js($product->images->first()?->image_url ?? '/images/placeholder.jpg'),
         selectedSize: null, selectedColor: null, stockQty: 0,
         get canAdd() { return this.selectedSize && this.selectedColor && this.stockQty > 0; },
         get variant() { return variants.find(v => v.size === this.selectedSize && v.color === this.selectedColor); },
