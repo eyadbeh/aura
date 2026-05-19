@@ -28,11 +28,17 @@ class CheckoutController extends Controller
         $items = $this->cartService->getItems();
 
         if ($items->isEmpty()) {
-            return redirect()->route('cart.index')->with('error', 'Your cart is empty.');
+            return redirect()->route('cart.index')
+                ->with('error', __('storefront.cart_empty_redirect'));
         }
 
         $subtotal = $this->cartService->getTotal();
-        $shippingFee = $this->shippingService->calculateShippingFee($subtotal);
+        $defaultShippingFee = (float) \App\Models\Setting::get('shipping_fee', 50);
+        $freeShippingThreshold = (float) \App\Models\Setting::get('free_shipping_threshold', 1000);
+        $cityShippingFees = $this->shippingService->getCityShippingFees();
+
+        // Initial display uses default fee (no city selected yet)
+        $shippingFee = $subtotal >= $freeShippingThreshold ? 0.00 : $defaultShippingFee;
         $total = $subtotal + $shippingFee;
 
         $cities = [
@@ -44,7 +50,14 @@ class CheckoutController extends Controller
             '10th of Ramadan City', '6th of October City', 'New Cairo',
         ];
 
-        return view('checkout.index', compact('items', 'subtotal', 'shippingFee', 'total', 'cities'));
+        return response()
+            ->view('checkout.index', compact(
+                'items', 'subtotal', 'shippingFee', 'total', 'cities',
+                'defaultShippingFee', 'freeShippingThreshold', 'cityShippingFees'
+            ))
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+            ->header('Pragma', 'no-cache')
+            ->header('Expires', '0');
     }
 
     /**

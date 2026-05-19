@@ -14,7 +14,7 @@ class ProductImageModelTest extends TestCase
 
     public function test_it_has_fillable_attributes()
     {
-        $fillable = ['product_id', 'image_url'];
+        $fillable = ['product_id', 'image_url', 'thumbnail_url', 'medium_url', 'large_url'];
         $productImage = new ProductImage();
 
         $this->assertEquals($fillable, $productImage->getFillable());

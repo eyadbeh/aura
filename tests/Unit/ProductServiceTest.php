@@ -5,6 +5,7 @@ use App\Models\ProductImage;
 use App\Models\ProductVariant;
 use App\Repositories\ProductRepository;
 use App\Repositories\VariantRepository;
+use App\Services\ImageOptimizationService;
 use App\Services\ProductService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -13,9 +14,12 @@ use Illuminate\Support\Facades\Storage;
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
+    $this->imageOptimizer = Mockery::mock(ImageOptimizationService::class);
+
     $this->productService = new ProductService(
         new ProductRepository(),
-        new VariantRepository()
+        new VariantRepository(),
+        $this->imageOptimizer
     );
 
     // Fake storage for image tests
@@ -190,17 +194,21 @@ test('it adds images to product', function () {
     $image1 = UploadedFile::fake()->image('product1.jpg');
     $image2 = UploadedFile::fake()->image('product2.png');
 
+    // Mock the optimizer to return fake paths
+    $this->imageOptimizer
+        ->shouldReceive('optimize')
+        ->twice()
+        ->andReturn([
+            'original' => '/storage/products/fake.webp',
+            'thumbnail' => '/storage/products/optimized/fake_thumbnail.webp',
+            'medium' => '/storage/products/optimized/fake_medium.webp',
+            'large' => '/storage/products/optimized/fake_large.webp',
+        ]);
+
     $this->productService->addImages($product, [$image1, $image2]);
 
     expect($product->fresh()->images)->toHaveCount(2);
     $this->assertDatabaseCount('product_images', 2);
-
-    // Verify files were stored
-    $images = $product->fresh()->images;
-    foreach ($images as $image) {
-        $path = str_replace('/storage/', '', $image->image_url);
-        Storage::disk('public')->assertExists($path);
-    }
 });
 
 test('it removes product image', function () {
@@ -400,6 +408,20 @@ test('it generates unique image filenames', function () {
 
     $image1 = UploadedFile::fake()->image('same-name.jpg');
     $image2 = UploadedFile::fake()->image('same-name.jpg');
+
+    $callCount = 0;
+    $this->imageOptimizer
+        ->shouldReceive('optimize')
+        ->twice()
+        ->andReturnUsing(function () use (&$callCount) {
+            $callCount++;
+            return [
+                'original' => "/storage/products/unique_{$callCount}.webp",
+                'thumbnail' => "/storage/products/optimized/unique_{$callCount}_thumbnail.webp",
+                'medium' => "/storage/products/optimized/unique_{$callCount}_medium.webp",
+                'large' => "/storage/products/optimized/unique_{$callCount}_large.webp",
+            ];
+        });
 
     $this->productService->addImages($product, [$image1, $image2]);
 

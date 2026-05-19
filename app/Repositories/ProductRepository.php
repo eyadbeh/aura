@@ -119,8 +119,54 @@ class ProductRepository
     }
 
     /**
+     * Search products by query string across name, description, material, and category.
+     *
+     * @param string $query
+     * @param int $perPage
+     * @return LengthAwarePaginator
+     */
+    public function search(string $query, int $perPage = 12): LengthAwarePaginator
+    {
+        $term = '%' . $query . '%';
+
+        return Product::with(['category', 'images', 'variants'])
+            ->where(function (Builder $q) use ($term) {
+                $q->where('name', 'like', $term)
+                    ->orWhere('description', 'like', $term)
+                    ->orWhere('material', 'like', $term)
+                    ->orWhereHas('category', function (Builder $cq) use ($term) {
+                        $cq->where('name', 'like', $term);
+                    });
+            })
+            ->orderByDesc('is_featured')
+            ->orderByDesc('created_at')
+            ->paginate($perPage);
+    }
+
+    /**
+     * Get quick search suggestions (limited results for live search).
+     *
+     * @param string $query
+     * @param int $limit
+     * @return Collection
+     */
+    public function searchSuggestions(string $query, int $limit = 5): Collection
+    {
+        $term = '%' . $query . '%';
+
+        return Product::with(['images'])
+            ->select('id', 'name', 'slug', 'price')
+            ->where(function (Builder $q) use ($term) {
+                $q->where('name', 'like', $term)
+                    ->orWhere('material', 'like', $term);
+            })
+            ->orderByDesc('is_featured')
+            ->limit($limit)
+            ->get();
+    }
+
+    /**
      * Get best-selling products ranked by total quantity sold.
-     * Uses eager loading to prevent N+1 queries.
      *
      * @param int $limit
      * @return Collection

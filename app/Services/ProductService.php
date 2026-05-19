@@ -15,7 +15,8 @@ class ProductService
 {
     public function __construct(
         private ProductRepository $productRepository,
-        private VariantRepository $variantRepository
+        private VariantRepository $variantRepository,
+        private ImageOptimizationService $imageOptimizer
     ) {}
 
     /**
@@ -85,16 +86,16 @@ class ProductService
     public function addImages(Product $product, array $images): void
     {
         foreach ($images as $image) {
-            // Generate unique filename
-            $filename = $this->generateUniqueImageFilename($image->getClientOriginalExtension());
+            // Optimize and store image in multiple sizes
+            $paths = $this->imageOptimizer->optimize($image);
 
-            // Store the image
-            $path = $image->storeAs('products', $filename, 'public');
-
-            // Create database record
+            // Create database record with all size URLs
             ProductImage::create([
-                'product_id' => $product->id,
-                'image_url' => '/storage/' . $path,
+                'product_id'    => $product->id,
+                'image_url'     => $paths['original'],
+                'thumbnail_url' => $paths['thumbnail'],
+                'medium_url'    => $paths['medium'],
+                'large_url'     => $paths['large'],
             ]);
         }
     }

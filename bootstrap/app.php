@@ -14,6 +14,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->validateCsrfTokens(except: [
             'checkout/paymob/callback',
         ]);
+        $middleware->web(append: [
+            \App\Http\Middleware\SetLocale::class,
+            \App\Http\Middleware\TrackVisitors::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //

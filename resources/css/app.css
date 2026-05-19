@@ -192,3 +192,44 @@ body {
     0%, 100% { transform: translateY(0); }
     50% { transform: translateY(-12px); }
 }
+
+/* ===== RTL / Arabic Support ===== */
+[dir="rtl"] {
+    font-family: 'Noto Sans Arabic', 'Inter', ui-sans-serif, system-ui, sans-serif;
+}
+
+[dir="rtl"] .toast {
+    animation: slideInLeft 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes slideInLeft {
+    from { transform: translateX(-100%); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+}
+
+[dir="rtl"] .toast-exit {
+    animation: slideOutLeft 0.3s ease-in forwards;
+}
+
+@keyframes slideOutLeft {
+    to { transform: translateX(-100%); opacity: 0; }
+}
+
+/* RTL Admin sidebar flip */
+[dir="rtl"] aside.fixed {
+    left: auto;
+    right: 0;
+}
+
+[dir="rtl"] aside.fixed.-translate-x-full {
+    transform: translateX(100%);
+}
+
+[dir="rtl"] aside.fixed.translate-x-0 {
+    transform: translateX(0);
+}
+
+[dir="rtl"] .lg\:ml-64 {
+    margin-left: 0;
+    margin-right: 16rem;
+}

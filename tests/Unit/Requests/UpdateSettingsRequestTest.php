@@ -121,7 +121,7 @@ class UpdateSettingsRequestTest extends TestCase
             'htp://invalid-protocol.com',
         ];
 
-        $urlFields = ['facebook_url', 'instagram_url', 'twitter_url'];
+        $urlFields = ['facebook_url', 'instagram_url', 'tiktok_url'];
 
         foreach ($urlFields as $field) {
             foreach ($invalidUrls as $url) {
@@ -148,7 +148,7 @@ class UpdateSettingsRequestTest extends TestCase
             'http://twitter.com/handle',
         ];
 
-        $urlFields = ['facebook_url', 'instagram_url', 'twitter_url'];
+        $urlFields = ['facebook_url', 'instagram_url', 'tiktok_url'];
 
         foreach ($urlFields as $field) {
             foreach ($validUrls as $url) {
@@ -266,7 +266,7 @@ class UpdateSettingsRequestTest extends TestCase
                 'contact_email' => 'contact@store.com',
                 'facebook_url' => 'https://facebook.com/store',
                 'instagram_url' => 'https://instagram.com/store',
-                'twitter_url' => 'https://twitter.com/store',
+                'tiktok_url' => 'https://tiktok.com/@store',
                 'shipping_fee' => 50.00,
                 'free_shipping_threshold' => 1000.00,
                 'cod_enabled' => true,

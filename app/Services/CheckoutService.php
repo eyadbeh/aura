@@ -66,7 +66,7 @@ class CheckoutService
             $customer = $this->findOrCreateCustomer($data);
 
             // Step 3: Calculate order totals
-            $totals = $this->calculateOrderTotal($cartItems, $data->discountCode);
+            $totals = $this->calculateOrderTotal($cartItems, $data->discountCode, $data->city);
             $totals['payment_method'] = $data->paymentMethod;
             $totals['notes'] = $data->notes;
 
@@ -144,18 +144,19 @@ class CheckoutService
      *
      * @param Collection $items
      * @param string|null $discountCode
+     * @param string|null $city
      * @return array
      * @throws \Exception
      */
-    private function calculateOrderTotal(Collection $items, ?string $discountCode): array
+    private function calculateOrderTotal(Collection $items, ?string $discountCode, ?string $city = null): array
     {
         // Calculate subtotal
         $subtotal = $items->sum(function ($item) {
             return $item['price'] * $item['quantity'];
         });
 
-        // Calculate shipping fee
-        $shippingFee = $this->shippingService->calculateShippingFee($subtotal);
+        // Calculate shipping fee (city-aware)
+        $shippingFee = $this->shippingService->calculateShippingFee($subtotal, $city);
 
         // Calculate discount
         $discountAmount = 0.00;

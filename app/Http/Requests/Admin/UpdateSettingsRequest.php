@@ -43,7 +43,7 @@ class UpdateSettingsRequest extends FormRequest
                 'url',
                 'max:500'
             ],
-            'twitter_url' => [
+            'tiktok_url' => [
                 'nullable',
                 'url',
                 'max:500'
@@ -66,6 +66,11 @@ class UpdateSettingsRequest extends FormRequest
             'online_payment_enabled' => [
                 'boolean'
             ],
+            // City-specific fees are validated manually in the controller
+            'city_fees' => ['nullable', 'array'],
+            'city_fees.*' => ['nullable', 'string', 'max:100'],
+            'city_costs' => ['nullable', 'array'],
+            'city_costs.*' => ['nullable', 'numeric', 'min:0', 'max:9999.99'],
         ];
     }
 
@@ -85,8 +90,8 @@ class UpdateSettingsRequest extends FormRequest
             'facebook_url.max' => 'Facebook URL must not exceed 500 characters.',
             'instagram_url.url' => 'Instagram URL must be a valid URL.',
             'instagram_url.max' => 'Instagram URL must not exceed 500 characters.',
-            'twitter_url.url' => 'Twitter URL must be a valid URL.',
-            'twitter_url.max' => 'Twitter URL must not exceed 500 characters.',
+            'tiktok_url.url' => 'TikTok URL must be a valid URL.',
+            'tiktok_url.max' => 'TikTok URL must not exceed 500 characters.',
             'shipping_fee.numeric' => 'Shipping fee must be a valid number.',
             'shipping_fee.min' => 'Shipping fee must be at least 0.',
             'shipping_fee.max' => 'Shipping fee must not exceed 9999.99.',
@@ -95,6 +100,8 @@ class UpdateSettingsRequest extends FormRequest
             'free_shipping_threshold.max' => 'Free shipping threshold must not exceed 999999.99.',
             'cod_enabled.boolean' => 'COD enabled must be true or false.',
             'online_payment_enabled.boolean' => 'Online payment enabled must be true or false.',
+            'city_costs.*.numeric' => 'City shipping fee must be a valid number.',
+            'city_costs.*.min' => 'City shipping fee must be at least 0.',
         ];
     }
 }

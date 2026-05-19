@@ -15,6 +15,9 @@ class ProductImage extends Model
     protected $fillable = [
         'product_id',
         'image_url',
+        'thumbnail_url',
+        'medium_url',
+        'large_url',
     ];
 
     /**
@@ -30,5 +33,29 @@ class ProductImage extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);
+    }
+
+    /**
+     * Get the thumbnail URL, falling back to the original.
+     */
+    public function getThumbnail(): string
+    {
+        return $this->thumbnail_url ?? $this->image_url;
+    }
+
+    /**
+     * Get the medium URL, falling back to the original.
+     */
+    public function getMedium(): string
+    {
+        return $this->medium_url ?? $this->image_url;
+    }
+
+    /**
+     * Get the large URL, falling back to the original.
+     */
+    public function getLarge(): string
+    {
+        return $this->large_url ?? $this->image_url;
     }
 }

@@ -1,10 +1,18 @@
 <?php
 
+use App\Models\Setting;
 use App\Services\ShippingService;
 use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+
+uses(RefreshDatabase::class);
 
 beforeEach(function () {
     $this->shippingService = new ShippingService();
+
+    // Seed default shipping settings (matching the original hardcoded values)
+    Setting::set('shipping_fee', '50');
+    Setting::set('free_shipping_threshold', '1000');
 });
 
 describe('calculateShippingFee', function () {
@@ -249,5 +257,54 @@ describe('integration scenarios', function () {
                 ->and($date2->greaterThanOrEqualTo($minDate))->toBeTrue()
                 ->and($date2->lessThanOrEqualTo($maxDate))->toBeTrue();
         }
+    });
+
+    test('it respects dynamic settings from admin panel', function () {
+        // Admin changes shipping fee to 75 and threshold to 500
+        Setting::set('shipping_fee', '75');
+        Setting::set('free_shipping_threshold', '500');
+
+        expect($this->shippingService->calculateShippingFee(400.00))->toBe(75.00)
+            ->and($this->shippingService->calculateShippingFee(500.00))->toBe(0.00)
+            ->and($this->shippingService->calculateShippingFee(600.00))->toBe(0.00);
+    });
+
+    test('it returns city-specific fee when configured', function () {
+        Setting::set('city_shipping_fees', json_encode([
+            'Cairo' => 30,
+            'Alexandria' => 60,
+        ]));
+
+        expect($this->shippingService->calculateShippingFee(500.00, 'Cairo'))->toBe(30.00)
+            ->and($this->shippingService->calculateShippingFee(500.00, 'Alexandria'))->toBe(60.00);
+    });
+
+    test('it falls back to default fee for unconfigured cities', function () {
+        Setting::set('city_shipping_fees', json_encode([
+            'Cairo' => 30,
+        ]));
+
+        // Giza is not configured, should use default 50
+        expect($this->shippingService->calculateShippingFee(500.00, 'Giza'))->toBe(50.00);
+    });
+
+    test('free shipping threshold overrides city-specific fee', function () {
+        Setting::set('city_shipping_fees', json_encode([
+            'Cairo' => 30,
+        ]));
+
+        // Subtotal >= threshold means free shipping regardless of city
+        expect($this->shippingService->calculateShippingFee(1000.00, 'Cairo'))->toBe(0.00);
+    });
+
+    test('getCityShippingFees returns configured fees', function () {
+        $fees = ['Cairo' => 30, 'Alexandria' => 60];
+        Setting::set('city_shipping_fees', json_encode($fees));
+
+        expect($this->shippingService->getCityShippingFees())->toBe($fees);
+    });
+
+    test('getCityShippingFees returns empty array when not configured', function () {
+        expect($this->shippingService->getCityShippingFees())->toBe([]);
     });
 });
