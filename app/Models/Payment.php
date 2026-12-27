@@ -32,6 +32,7 @@ class Payment extends Model
         'order_id',
         'method',
         'transaction_id',
+        'gateway_order_id',
         'payment_proof',
         'status',
     ];

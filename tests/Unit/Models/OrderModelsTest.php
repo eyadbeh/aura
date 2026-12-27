@@ -169,6 +169,7 @@ test('payment model has correct fillable attributes', function () {
         'order_id',
         'method',
         'transaction_id',
+        'gateway_order_id',
         'payment_proof',
         'status',
     ]);

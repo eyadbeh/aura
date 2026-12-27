@@ -11,6 +11,17 @@ use Illuminate\Support\Facades\Log;
 
 class PaymentService
 {
+    /**
+     * Fields covered by the Paymob signature, in the order they are concatenated.
+     * "error_occured" is Paymob's spelling.
+     */
+    private const PAYMOB_SIGNED_FIELDS = [
+        'amount_cents', 'created_at', 'currency', 'error_occured', 'has_parent_transaction',
+        'id', 'integration_id', 'is_3d_secure', 'is_auth', 'is_capture', 'is_refunded',
+        'is_standalone_payment', 'is_voided', 'order.id', 'owner', 'pending',
+        'source_data.pan', 'source_data.sub_type', 'source_data.type', 'success',
+    ];
+
     private string $paymobApiKey;
     private string $paymobIntegrationId;
     private string $paymobIframeId;
@@ -120,110 +131,86 @@ class PaymentService
     }
 
     /**
-     * Handle Paymob callback after payment attempt.
-     * Updates order and payment status based on callback data.
+     * Handle a Paymob callback and settle the matching order.
+     *
+     * Paymob sends the result twice: a server-to-server POST with the
+     * transaction nested under "obj", and a browser redirect with the same
+     * fields flattened into the query string. Both carry the signature in
+     * the "hmac" query parameter.
+     *
+     * The local order is found through Paymob's order id. That id is part of
+     * the signed fields, unlike merchant_order_id, so a valid signature for
+     * one order cannot be replayed against another.
      *
      * @param array $data
-     * @return void
+     * @return Order|null The matching order, or null when the callback was rejected
      */
-    public function handlePaymobCallback(array $data): void
+    public function handlePaymobCallback(array $data): ?Order
     {
         try {
-            // Extract callback data
-            $success = filter_var($data['success'] ?? false, FILTER_VALIDATE_BOOLEAN);
-            $orderId = $this->resolvePaymobMerchantOrderId($data);
-            $transactionId = $data['id'] ?? null;
-            $amountCents = $data['amount_cents'] ?? 0;
+            $transaction = $this->normalizePaymobTransaction($data);
+            $context = [
+                'gateway_order_id' => $transaction['order.id'],
+                'transaction_id' => $transaction['id'],
+            ];
 
-            if ($this->paymobHmacSecret !== '' && app()->environment('production') && !isset($data['hmac'])) {
-                Log::warning('Missing Paymob HMAC signature', [
-                    'order_id' => $orderId,
-                    'transaction_id' => $transactionId,
-                ]);
-                return;
+            if (!$this->verifyPaymobHmac($transaction, (string) ($data['hmac'] ?? ''))) {
+                Log::warning('Invalid Paymob HMAC signature', $context);
+                return null;
             }
 
-            // Verify HMAC signature if provided
-            if (isset($data['hmac']) && $this->paymobHmacSecret !== '') {
-                $isValid = $this->verifyPaymobHmac($data);
-                if (!$isValid) {
-                    Log::warning('Invalid Paymob HMAC signature', [
-                        'order_id' => $orderId,
-                        'transaction_id' => $transactionId,
-                    ]);
-                    return;
-                }
-            }
-
-            if (!$orderId) {
-                Log::error('Order ID missing in Paymob callback', [
-                    'transaction_id' => $transactionId,
-                ]);
-                return;
-            }
-
-            DB::transaction(function () use ($success, $orderId, $transactionId, $amountCents) {
-                // Find order by merchant order ID
-                $order = Order::with(['payment', 'items'])
+            return DB::transaction(function () use ($transaction, $context): ?Order {
+                $payment = Payment::where('gateway_order_id', $transaction['order.id'])
                     ->lockForUpdate()
-                    ->find($orderId);
-
-                if (!$order) {
-                    Log::error('Order not found in Paymob callback', [
-                        'order_id' => $orderId,
-                        'transaction_id' => $transactionId,
-                    ]);
-                    return;
-                }
-
-                // Find payment record
-                $payment = $order->payment;
+                    ->first();
 
                 if (!$payment) {
-                    Log::error('Payment record not found for order', [
-                        'order_id' => $order->id,
-                    ]);
-                    return;
+                    Log::error('Payment not found for Paymob callback', $context);
+                    return null;
                 }
 
-                if ($success) {
-                    if ($order->payment_status === 'paid' && $payment->status === 'completed') {
-                        return;
-                    }
+                $order = Order::with('items')->lockForUpdate()->findOrFail($payment->order_id);
+                $context['order_id'] = $order->id;
 
-                    // Payment successful
-                    $order->payment_status = 'paid';
-                    $order->save();
-
-                    $payment->status = 'completed';
-                    $payment->transaction_id = $transactionId;
-                    $payment->save();
-
-                    if ($order->payment_method === 'online') {
-                        foreach ($order->items as $item) {
-                            $this->stockService()->decrementStock($item->variant_id, $item->quantity);
-                        }
-                    }
-
-                    Log::info('Payment successful via Paymob', [
-                        'order_id' => $order->id,
-                        'transaction_id' => $transactionId,
-                        'amount_cents' => $amountCents,
-                    ]);
-                } else {
-                    // Payment failed
-                    Log::warning('Payment failed via Paymob', [
-                        'order_id' => $order->id,
-                        'transaction_id' => $transactionId,
-                    ]);
+                if ($transaction['success'] !== 'true' || $transaction['pending'] === 'true') {
+                    Log::warning('Payment failed via Paymob', $context);
+                    return $order;
                 }
+
+                if ($payment->status === 'completed') {
+                    return $order;
+                }
+
+                if ((int) $transaction['amount_cents'] !== $this->toCents($order->total_price)) {
+                    Log::error('Paymob amount does not match the order total', $context + [
+                        'amount_cents' => $transaction['amount_cents'],
+                    ]);
+                    return null;
+                }
+
+                $order->payment_status = 'paid';
+                $order->save();
+
+                $payment->status = 'completed';
+                $payment->transaction_id = $transaction['id'];
+                $payment->save();
+
+                foreach ($order->items as $item) {
+                    $this->stockService()->decrementStock($item->variant_id, $item->quantity);
+                }
+
+                Log::info('Payment successful via Paymob', $context + [
+                    'amount_cents' => $transaction['amount_cents'],
+                ]);
+
+                return $order;
             });
         } catch (\Exception $e) {
             Log::error('Paymob callback handling failed', [
                 'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-                'data' => $data,
             ]);
+
+            return null;
         }
     }
 
@@ -303,6 +290,9 @@ class PaymentService
                 return null;
             }
 
+            // Callbacks are matched on this id because it is covered by the signature
+            $order->payment()->update(['gateway_order_id' => (string) $paymobOrderId]);
+
             // Step 3: Generate payment key
             $paymentKey = $this->requestPaymentKey($authToken, $paymobOrderId, $order);
 
@@ -366,7 +356,7 @@ class PaymentService
     {
         try {
             // Convert total price to cents (Paymob expects amount in cents)
-            $amountCents = (int) ($order->total_price * 100);
+            $amountCents = $this->toCents($order->total_price);
 
             $response = Http::post("{$this->paymobBaseUrl}/ecommerce/orders", [
                 'auth_token' => $authToken,
@@ -407,7 +397,7 @@ class PaymentService
     {
         try {
             // Convert total price to cents
-            $amountCents = (int) ($order->total_price * 100);
+            $amountCents = $this->toCents($order->total_price);
 
             // Get customer details
             $customer = $order->customer;
@@ -455,74 +445,53 @@ class PaymentService
     }
 
     /**
-     * Verify Paymob HMAC signature for callback data.
-     *
-     * @param array $data
-     * @return bool
+     * Verify the signature over the transaction fields, in Paymob's documented order.
      */
-    private function verifyPaymobHmac(array $data): bool
+    private function verifyPaymobHmac(array $transaction, string $receivedHmac): bool
     {
-        try {
-            $receivedHmac = $data['hmac'] ?? '';
-
-            // Build HMAC string according to Paymob documentation
-            $hmacString = $data['amount_cents'] ?? '';
-            $hmacString .= $data['created_at'] ?? '';
-            $hmacString .= $data['currency'] ?? '';
-            $hmacString .= $data['error_occured'] ?? '';
-            $hmacString .= $data['has_parent_transaction'] ?? '';
-            $hmacString .= $data['id'] ?? '';
-            $hmacString .= $data['integration_id'] ?? '';
-            $hmacString .= $data['is_3d_secure'] ?? '';
-            $hmacString .= $data['is_auth'] ?? '';
-            $hmacString .= $data['is_capture'] ?? '';
-            $hmacString .= $data['is_refunded'] ?? '';
-            $hmacString .= $data['is_standalone_payment'] ?? '';
-            $hmacString .= $data['is_voided'] ?? '';
-            $hmacString .= $data['order']['id'] ?? '';
-            $hmacString .= $data['owner'] ?? '';
-            $hmacString .= $data['pending'] ?? '';
-            $hmacString .= $data['source_data']['pan'] ?? '';
-            $hmacString .= $data['source_data']['sub_type'] ?? '';
-            $hmacString .= $data['source_data']['type'] ?? '';
-            $hmacString .= $data['success'] ?? '';
-
-            // Calculate HMAC
-            $calculatedHmac = hash_hmac('sha512', $hmacString, $this->paymobHmacSecret);
-
-            return hash_equals($calculatedHmac, $receivedHmac);
-        } catch (\Exception $e) {
-            Log::error('HMAC verification exception', [
-                'error' => $e->getMessage(),
-            ]);
+        if ($this->paymobHmacSecret === '' || $receivedHmac === '') {
             return false;
         }
+
+        $signed = implode('', array_map(
+            fn (string $field) => $transaction[$field],
+            self::PAYMOB_SIGNED_FIELDS
+        ));
+
+        return hash_equals(hash_hmac('sha512', $signed, $this->paymobHmacSecret), strtolower($receivedHmac));
     }
 
     /**
-     * Resolve the local merchant order ID from Paymob callback formats.
+     * Reduce both callback formats to the signed fields, as strings.
+     *
+     * @return array<string, string>
      */
-    private function resolvePaymobMerchantOrderId(array $data): ?int
+    private function normalizePaymobTransaction(array $data): array
     {
-        $candidate = $data['merchant_order_id'] ?? null;
+        $source = is_array($data['obj'] ?? null) ? $data['obj'] : $data;
+        $transaction = [];
 
-        if ($candidate === null && isset($data['order']) && !is_array($data['order'])) {
-            $candidate = $data['order'];
+        foreach (self::PAYMOB_SIGNED_FIELDS as $field) {
+            // PHP turns the dots of a query key into underscores: source_data.pan -> source_data_pan
+            $value = data_get($source, $field) ?? $source[str_replace('.', '_', $field)] ?? null;
+
+            if ($field === 'order.id' && $value === null) {
+                $value = $source['order'] ?? null;
+            }
+
+            $transaction[$field] = match (true) {
+                is_bool($value) => $value ? 'true' : 'false',
+                is_scalar($value) => (string) $value,
+                default => '',
+            };
         }
 
-        if ($candidate === null && isset($data['order']) && is_array($data['order'])) {
-            $candidate = $data['order']['merchant_order_id'] ?? null;
-        }
+        return $transaction;
+    }
 
-        if (is_numeric($candidate)) {
-            return (int) $candidate;
-        }
-
-        if (is_string($candidate) && preg_match('/\d+/', $candidate, $matches)) {
-            return (int) ltrim($matches[0], '0');
-        }
-
-        return null;
+    private function toCents(float|int|string $amount): int
+    {
+        return (int) round((float) $amount * 100);
     }
 
     /**

@@ -3,7 +3,9 @@
 use App\DTOs\PaymentResponseDTO;
 use App\Models\Customer;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Payment;
+use App\Models\ProductVariant;
 use App\Services\PaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
@@ -202,140 +204,201 @@ test('processOnlinePayment handles exceptions gracefully', function () {
 });
 
 // handlePaymobCallback tests
-test('handlePaymobCallback updates order and payment status on success', function () {
-    $payment = Payment::create([
-        'order_id' => $this->order->id,
+/**
+ * A signed transaction, in the nested shape Paymob sends to the server.
+ */
+function paymobTransaction(array $overrides = []): array
+{
+    return array_replace([
+        'amount_cents' => 55000,
+        'created_at' => '2026-05-10T12:30:00.000000',
+        'currency' => 'EGP',
+        'error_occured' => false,
+        'has_parent_transaction' => false,
+        'id' => 987654,
+        'integration_id' => 12345,
+        'is_3d_secure' => true,
+        'is_auth' => false,
+        'is_capture' => false,
+        'is_refunded' => false,
+        'is_standalone_payment' => true,
+        'is_voided' => false,
+        'order' => ['id' => 123456],
+        'owner' => 4705,
+        'pending' => false,
+        'source_data' => ['pan' => '2346', 'sub_type' => 'MasterCard', 'type' => 'card'],
+        'success' => true,
+    ], $overrides);
+}
+
+/**
+ * Signs independently of the service, so the test fails if the service changes the field order.
+ */
+function paymobSignature(array $t, string $secret = 'test_hmac_secret'): string
+{
+    $text = fn ($value) => is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
+
+    return hash_hmac('sha512', implode('', array_map($text, [
+        $t['amount_cents'], $t['created_at'], $t['currency'], $t['error_occured'],
+        $t['has_parent_transaction'], $t['id'], $t['integration_id'], $t['is_3d_secure'],
+        $t['is_auth'], $t['is_capture'], $t['is_refunded'], $t['is_standalone_payment'],
+        $t['is_voided'], $t['order']['id'], $t['owner'], $t['pending'],
+        $t['source_data']['pan'], $t['source_data']['sub_type'], $t['source_data']['type'], $t['success'],
+    ])), $secret);
+}
+
+function serverCallback(array $overrides = []): array
+{
+    $transaction = paymobTransaction($overrides);
+
+    return ['type' => 'TRANSACTION', 'obj' => $transaction, 'hmac' => paymobSignature($transaction)];
+}
+
+/**
+ * The same transaction as query parameters, the way PHP receives the browser redirect.
+ */
+function redirectCallback(array $overrides = []): array
+{
+    $transaction = paymobTransaction($overrides);
+    $query = array_map(
+        fn ($value) => is_bool($value) ? ($value ? 'true' : 'false') : $value,
+        array_diff_key($transaction, ['order' => 1, 'source_data' => 1])
+    );
+
+    return array_map(strval(...), $query + [
+        'order' => $transaction['order']['id'],
+        'source_data_pan' => $transaction['source_data']['pan'],
+        'source_data_sub_type' => $transaction['source_data']['sub_type'],
+        'source_data_type' => $transaction['source_data']['type'],
+        'hmac' => paymobSignature($transaction),
+    ]);
+}
+
+function onlinePayment(Order $order, string $gatewayOrderId = '123456'): Payment
+{
+    return Payment::create([
+        'order_id' => $order->id,
         'method' => 'online',
         'status' => 'pending',
+        'gateway_order_id' => $gatewayOrderId,
+    ]);
+}
+
+test('processOnlinePayment stores the gateway order id', function () {
+    Http::fake([
+        '*/auth/tokens' => Http::response(['token' => 'test_auth_token'], 200),
+        '*/ecommerce/orders' => Http::response(['id' => 123456], 200),
+        '*/acceptance/payment_keys' => Http::response(['token' => 'test_payment_key'], 200),
     ]);
 
-    $callbackData = [
-        'success' => true,
-        'order' => $this->order->id,
-        'id' => 'txn_123456',
-        'amount_cents' => 55000,
-    ];
+    $this->paymentService->processOnlinePayment($this->order);
 
-    $this->paymentService->handlePaymobCallback($callbackData);
-
-    $this->order->refresh();
-    $payment->refresh();
-
-    expect($this->order->payment_status)->toBe('paid')
-        ->and($payment->status)->toBe('completed')
-        ->and($payment->transaction_id)->toBe('txn_123456');
+    expect($this->order->payment()->first()->gateway_order_id)->toBe('123456');
 });
 
-test('handlePaymobCallback does not update status on failure', function () {
-    $payment = Payment::create([
+test('handlePaymobCallback marks the order as paid', function (Closure $callback) {
+    $payment = onlinePayment($this->order);
+
+    $order = $this->paymentService->handlePaymobCallback($callback());
+
+    expect($order->id)->toBe($this->order->id)
+        ->and($this->order->refresh()->payment_status)->toBe('paid')
+        ->and($payment->refresh()->status)->toBe('completed')
+        ->and($payment->transaction_id)->toBe('987654');
+})->with([
+    'server callback' => [fn () => serverCallback()],
+    'browser redirect' => [fn () => redirectCallback()],
+]);
+
+test('handlePaymobCallback rejects a callback it cannot trust', function (Closure $callback) {
+    $payment = onlinePayment($this->order);
+
+    expect($this->paymentService->handlePaymobCallback($callback()))->toBeNull()
+        ->and($this->order->refresh()->payment_status)->toBe('pending')
+        ->and($payment->refresh()->status)->toBe('pending');
+})->with([
+    'no signature' => [fn () => array_diff_key(serverCallback(), ['hmac' => 1])],
+    'signed with another secret' => [fn () => array_replace(serverCallback(), [
+        'hmac' => paymobSignature(paymobTransaction(), 'wrong'),
+    ])],
+    'failure changed to success' => [fn () => array_replace(serverCallback(['success' => false]), [
+        'obj' => paymobTransaction(),
+    ])],
+    'amount below the order total' => [fn () => serverCallback(['amount_cents' => 100])],
+]);
+
+test('handlePaymobCallback rejects every callback when no secret is configured', function () {
+    Config::set('services.paymob.hmac_secret', '');
+    onlinePayment($this->order);
+
+    $transaction = paymobTransaction();
+    $callback = ['obj' => $transaction, 'hmac' => paymobSignature($transaction, '')];
+
+    expect((new PaymentService())->handlePaymobCallback($callback))->toBeNull()
+        ->and($this->order->refresh()->payment_status)->toBe('pending');
+});
+
+test('handlePaymobCallback ignores an unsigned merchant order id', function () {
+    onlinePayment($this->order);
+    $victim = $this->order->replicate();
+    $victim->save();
+    onlinePayment($victim, '999999');
+
+    $this->paymentService->handlePaymobCallback(redirectCallback() + ['merchant_order_id' => (string) $victim->id]);
+
+    expect($victim->refresh()->payment_status)->toBe('pending')
+        ->and($this->order->refresh()->payment_status)->toBe('paid');
+});
+
+test('handlePaymobCallback takes stock once when the callback is repeated', function () {
+    $variant = ProductVariant::factory()->create(['stock' => 10]);
+    OrderItem::factory()->create([
         'order_id' => $this->order->id,
-        'method' => 'online',
-        'status' => 'pending',
+        'product_id' => $variant->product_id,
+        'variant_id' => $variant->id,
+        'quantity' => 3,
     ]);
+    onlinePayment($this->order);
 
-    $callbackData = [
-        'success' => false,
-        'order' => $this->order->id,
-        'id' => 'txn_123456',
-        'amount_cents' => 55000,
-    ];
+    $this->paymentService->handlePaymobCallback(serverCallback());
+    $this->paymentService->handlePaymobCallback(redirectCallback());
 
-    $this->paymentService->handlePaymobCallback($callbackData);
-
-    $this->order->refresh();
-    $payment->refresh();
-
-    expect($this->order->payment_status)->toBe('pending')
-        ->and($payment->status)->toBe('pending');
+    expect($variant->refresh()->stock)->toBe(7);
 });
 
-test('handlePaymobCallback handles missing order gracefully', function () {
-    $callbackData = [
-        'success' => true,
-        'order' => 999999,
-        'id' => 'txn_123456',
-        'amount_cents' => 55000,
-    ];
+test('handlePaymobCallback leaves the order pending when payment did not succeed', function (array $overrides) {
+    $payment = onlinePayment($this->order);
 
-    // Should not throw exception
-    $this->paymentService->handlePaymobCallback($callbackData);
+    $this->paymentService->handlePaymobCallback(serverCallback($overrides));
 
-    expect(true)->toBeTrue();
+    expect($this->order->refresh()->payment_status)->toBe('pending')
+        ->and($payment->refresh()->status)->toBe('pending');
+})->with([
+    'declined' => [['success' => false]],
+    'still pending' => [['pending' => true]],
+]);
+
+test('handlePaymobCallback returns null for an unknown gateway order', function () {
+    expect($this->paymentService->handlePaymobCallback(serverCallback()))->toBeNull();
 });
 
-test('handlePaymobCallback handles missing payment record gracefully', function () {
-    $callbackData = [
-        'success' => true,
-        'order' => $this->order->id,
-        'id' => 'txn_123456',
-        'amount_cents' => 55000,
-    ];
-
-    // Should not throw exception even without payment record
-    $this->paymentService->handlePaymobCallback($callbackData);
-
-    expect(true)->toBeTrue();
+test('handlePaymobCallback survives malformed data', function () {
+    expect($this->paymentService->handlePaymobCallback(['success' => true]))->toBeNull()
+        ->and($this->paymentService->handlePaymobCallback(['obj' => 'text', 'hmac' => 'x']))->toBeNull();
 });
 
-test('handlePaymobCallback logs successful payment', function () {
-    $payment = Payment::create([
-        'order_id' => $this->order->id,
-        'method' => 'online',
-        'status' => 'pending',
-    ]);
+test('the redirect route opens the confirmation page only for a verified payment', function () {
+    onlinePayment($this->order);
 
-    Log::shouldReceive('info')
-        ->once()
-        ->with('Payment successful via Paymob', \Mockery::on(function ($context) {
-            return isset($context['order_id']) && isset($context['transaction_id']);
-        }));
+    $this->get(route('checkout.paymob.callback', ['merchant_order_id' => $this->order->id]))
+        ->assertRedirect(route('checkout.failure'))
+        ->assertSessionMissing('last_order_id');
 
-    $callbackData = [
-        'success' => true,
-        'order' => $this->order->id,
-        'id' => 'txn_123456',
-        'amount_cents' => 55000,
-    ];
-
-    $this->paymentService->handlePaymobCallback($callbackData);
+    $this->get(route('checkout.paymob.callback', redirectCallback()))
+        ->assertRedirect(route('checkout.success', ['order' => $this->order->id]))
+        ->assertSessionHas('last_order_id', $this->order->id);
 });
 
-test('handlePaymobCallback logs failed payment', function () {
-    $payment = Payment::create([
-        'order_id' => $this->order->id,
-        'method' => 'online',
-        'status' => 'pending',
-    ]);
-
-    Log::shouldReceive('warning')
-        ->once()
-        ->with('Payment failed via Paymob', \Mockery::on(function ($context) {
-            return isset($context['order_id']) && isset($context['transaction_id']);
-        }));
-
-    $callbackData = [
-        'success' => false,
-        'order' => $this->order->id,
-        'id' => 'txn_123456',
-        'amount_cents' => 55000,
-    ];
-
-    $this->paymentService->handlePaymobCallback($callbackData);
-});
-
-test('handlePaymobCallback handles exceptions gracefully', function () {
-    $callbackData = [
-        'success' => true,
-        // Missing required fields to trigger exception
-    ];
-
-    // Should not throw exception
-    $this->paymentService->handlePaymobCallback($callbackData);
-
-    expect(true)->toBeTrue();
-});
-
-// verifyPaymobTransaction tests
 test('verifyPaymobTransaction returns true for successful transaction', function () {
     Http::fake([
         '*/auth/tokens' => Http::response(['token' => 'test_auth_token'], 200),
@@ -433,22 +496,15 @@ test('complete payment flow for online payment', function () {
     expect($payment->method)->toBe('online')
         ->and($payment->status)->toBe('pending');
 
-    // Simulate successful callback
-    $callbackData = [
-        'success' => true,
-        'order' => $this->order->id,
-        'id' => 'txn_123456',
-        'amount_cents' => 55000,
-    ];
-
-    $this->paymentService->handlePaymobCallback($callbackData);
+    // The callback carries the gateway order id returned above
+    $this->paymentService->handlePaymobCallback(serverCallback());
 
     $this->order->refresh();
     $payment->refresh();
 
     expect($this->order->payment_status)->toBe('paid')
         ->and($payment->status)->toBe('completed')
-        ->and($payment->transaction_id)->toBe('txn_123456');
+        ->and($payment->transaction_id)->toBe('987654');
 });
 
 test('payment service handles multiple orders independently', function () {
@@ -562,22 +618,11 @@ test('processOnlinePayment works with large order amounts', function () {
 });
 
 test('handlePaymobCallback handles decimal amounts correctly', function () {
-    $payment = Payment::create([
-        'order_id' => $this->order->id,
-        'method' => 'online',
-        'status' => 'pending',
-    ]);
+    // 19.99 * 100 is 1998.99... as a float, so casting without rounding would lose a piastre
+    $this->order->update(['total_price' => 19.99]);
+    $payment = onlinePayment($this->order);
 
-    $callbackData = [
-        'success' => true,
-        'order' => $this->order->id,
-        'id' => 'txn_123456',
-        'amount_cents' => 55099, // 550.99 EGP
-    ];
+    $this->paymentService->handlePaymobCallback(serverCallback(['amount_cents' => 1999]));
 
-    $this->paymentService->handlePaymobCallback($callbackData);
-
-    $payment->refresh();
-
-    expect($payment->status)->toBe('completed');
+    expect($payment->refresh()->status)->toBe('completed');
 });
