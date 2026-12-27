@@ -54,9 +54,11 @@ if ($result->success) {
 }
 ```
 
-### handlePaymobCallback(array $data): void
+### handlePaymobCallback(array $data): ?Order
 
-Handles the callback from Paymob after a payment attempt. Updates order and payment status based on the callback data.
+Handles the server callback and the browser redirect from Paymob. It verifies the HMAC-SHA512 signature, finds the payment by the signed Paymob order id, checks the amount, and settles the order once.
+
+**Returns:** the matching order, or `null` when the callback was rejected
 
 **Parameters:**
 - `$data` - Callback data from Paymob containing transaction details
@@ -116,7 +118,9 @@ php artisan test --filter=PaymentServiceTest
 
 ## Security
 
-- HMAC signature verification for Paymob callbacks (when provided)
+- HMAC-SHA512 verification for every Paymob callback; unsigned callbacks and a missing secret are rejected
+- Orders matched on the signed Paymob order id, never on `merchant_order_id`, which is not signed
+- Paid amount compared with the order total
 - Secure API key storage in environment variables
 - Comprehensive logging for audit trails
 - Transaction verification for additional security

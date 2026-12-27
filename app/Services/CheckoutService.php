@@ -78,9 +78,9 @@ class CheckoutService
                 // COD: Create payment record and decrement stock immediately
                 $this->paymentService->processCOD($order);
 
-                // Decrement stock for COD orders immediately
+                // Take stock under a row lock; a concurrent checkout that sold the last item rolls this order back
                 foreach ($cartItems as $item) {
-                    $this->stockService->decrementStock($item['variant_id'], $item['quantity']);
+                    $this->stockService->reserve($item['variant_id'], $item['quantity']);
                 }
 
                 Log::info('COD checkout completed', [

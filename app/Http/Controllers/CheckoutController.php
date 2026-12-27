@@ -132,19 +132,16 @@ class CheckoutController extends Controller
      */
     public function paymobCallback(Request $request)
     {
-        $this->paymentService->handlePaymobCallback($request->all());
+        $order = $this->paymentService->handlePaymobCallback($request->all());
 
         if ($request->isMethod('post') || $request->expectsJson()) {
             return response()->json(['received' => true]);
         }
 
-        $orderId = $request->input('merchant_order_id')
-            ?? $request->input('order.merchant_order_id')
-            ?? (is_scalar($request->input('order')) ? $request->input('order') : null);
-
-        if ($orderId) {
-            $request->session()->put('last_order_id', (int) $orderId);
-            return redirect()->route('checkout.success', ['order' => $orderId]);
+        // Only a verified callback may open the confirmation page, which shows customer details
+        if ($order?->payment_status === 'paid') {
+            $request->session()->put('last_order_id', $order->id);
+            return redirect()->route('checkout.success', ['order' => $order->id]);
         }
 
         return redirect()->route('checkout.failure');
